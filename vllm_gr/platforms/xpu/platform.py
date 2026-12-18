@@ -8,8 +8,9 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from vllm.platforms.xpu import XPUPlatform
+from vllm.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE
 
-from vllm_gr.config import GRConfig
+from vllm_gr.config import GRConfig, resolve_candidate_width
 from vllm_gr.platforms.interface import GRPlatform
 
 if TYPE_CHECKING:
@@ -52,8 +53,23 @@ class XPUGRPlatform(GRPlatform, XPUPlatform):
         for widths in (gr.deployment.beam_width, gr.deployment.candidate_width):
             if widths is not None and len(set(widths)) != 1:
                 raise ValueError("XPU Beam currently requires fixed width schedules")
-        if config.cache_config.cache_dtype not in ("auto", "bfloat16", "float16"):
+        candidate_width = resolve_candidate_width(gr)
+        if candidate_width < gr.beam_max_width:
+            raise ValueError(
+                f"XPU Beam beam_candidate_width={candidate_width} must be at least "
+                f"beam_max_width={gr.beam_max_width} for single-row Prefill"
+            )
+        cache_dtype = config.cache_config.cache_dtype
+        if cache_dtype not in ("auto", "bfloat16", "float16"):
             raise ValueError("XPU Beam requires unquantized KV cache")
+        if (
+            cache_dtype != "auto"
+            and STR_DTYPE_TO_TORCH_DTYPE[cache_dtype] != config.model_config.dtype
+        ):
+            raise ValueError(
+                f"XPU Beam KV cache dtype {cache_dtype!r} must match model dtype "
+                f"{config.model_config.dtype}; use kv_cache_dtype='auto' to inherit it"
+            )
         from vllm_gr.config.execution import validate_gr_execution_runtime
 
         validate_gr_execution_runtime(config)

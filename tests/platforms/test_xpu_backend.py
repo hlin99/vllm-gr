@@ -18,7 +18,7 @@ from vllm_gr.platforms.compat import SUPPORTED_VLLM_VERSION
 
 pytest.importorskip("vllm_xpu_kernels")
 
-from vllm_gr.platforms.xpu.platform import XPUGRPlatform  # noqa: E402
+from vllm_gr.platforms.xpu.platform import XPUGRPlatform
 
 
 @pytest.mark.l1
@@ -65,19 +65,22 @@ def test_xpu_discovery_is_independent_of_native_platform(monkeypatch: pytest.Mon
 @pytest.mark.l1
 @pytest.mark.cpu_test
 @pytest.mark.parametrize(
-    "field,value",
+    "field,value,error",
     [
-        ("enforce_eager", False),
-        ("cache_dtype", "fp8"),
-        ("beam_graph_enabled", True),
-        ("attention_backend", None),
-        ("prefill_graph_enabled", True),
+        ("enforce_eager", False, "requires eager execution"),
+        ("cache_dtype", "fp8", "requires unquantized KV cache"),
+        ("cache_dtype", "float16", "KV cache dtype .* must match model dtype"),
+        ("beam_candidate_width", 2, "beam_candidate_width=2 .* beam_max_width=4"),
+        ("beam_graph_enabled", True, "requires eager execution"),
+        ("attention_backend", None, "requires attention_backend"),
+        ("prefill_graph_enabled", True, "requires eager execution"),
     ],
 )
-def test_xpu_admission_rejects_unsupported_execution(field: str, value: object) -> None:
+def test_xpu_admission_rejects_unsupported_execution(field: str, value: object, error: str) -> None:
     native = SimpleNamespace(
-        model_config=SimpleNamespace(enforce_eager=True),
+        model_config=SimpleNamespace(enforce_eager=True, dtype=torch.bfloat16),
         cache_config=SimpleNamespace(cache_dtype="auto"),
+        scheduler_config=SimpleNamespace(async_scheduling=True),
         additional_config={},
     )
     settings = {
@@ -96,21 +99,32 @@ def test_xpu_admission_rejects_unsupported_execution(field: str, value: object) 
     else:
         settings[field] = value
     GRConfig(**settings).write_to_vllm_config(native)
-    with pytest.raises(ValueError, match="XPU Beam"):
+    with pytest.raises(ValueError, match=error):
         XPUGRPlatform().check_and_update_gr_config(native)
 
 
 @pytest.mark.l1
 @pytest.mark.cpu_test
-def test_xpu_admission_uses_native_v2_runner_without_an_override() -> None:
+@pytest.mark.parametrize(
+    "candidate_width,model_dtype,cache_dtype",
+    [
+        (None, torch.bfloat16, "auto"),
+        (4, torch.bfloat16, "bfloat16"),
+        (8, torch.float16, "float16"),
+    ],
+)
+def test_xpu_admission_uses_native_v2_runner_without_an_override(
+    candidate_width: int | None, model_dtype: torch.dtype, cache_dtype: str
+) -> None:
     native = SimpleNamespace(
-        model_config=SimpleNamespace(enforce_eager=True),
-        cache_config=SimpleNamespace(cache_dtype="auto"),
+        model_config=SimpleNamespace(enforce_eager=True, dtype=model_dtype),
+        cache_config=SimpleNamespace(cache_dtype=cache_dtype),
         scheduler_config=SimpleNamespace(async_scheduling=True),
         additional_config={},
     )
     gr = GRConfig(
         beam_max_width=4,
+        beam_candidate_width=candidate_width,
         beam_worker_decision=True,
         attention_backend=GRAttentionBackend.CUSTOM,
         beam_graph_enabled=False,

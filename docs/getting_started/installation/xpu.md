@@ -69,6 +69,9 @@ The initial backend supports one prompt per session, fixed-width Beam,
 FP16/BF16 text decoders, unquantized KV, and TP/PP/DP/DCP/PCP=1. Ordinary
 generation retains the native XPU runner. Beam Decode requires ordinary causal
 attention without sliding windows, ALiBi, sinks or soft-capping.
+The per-row candidate capacity must cover the retained Beam width because
+Prefill has only one logit row. Leave `kv_cache_dtype` at `auto` or set it to
+the model dtype (`float16` or `bfloat16`).
 
 Canonical constraint tables, dynamic widths, atomic multi-prompt execution,
 graph capture/replay, and quantized models are not supported. HTTP/gRPC,
